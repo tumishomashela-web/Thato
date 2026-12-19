@@ -1,0 +1,6 @@
+{
+  "name": "Stock Master SA",
+  "description": "South African stock market learning, JSE company research, manual portfolio tracking, demo trading, and authorised brokerage readiness platform by Built By Tumi Digital.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

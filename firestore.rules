@@ -1,0 +1,772 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Primitives (Phase 3)
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'tumishomashela@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTicker(val) {
+      return val is string && val.size() >= 1 && val.size() <= 16 && val.matches('^[A-Z0-9.\\-]+$');
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidCurrency(val) {
+      return val in ['ZAR', 'USD', 'GBP', 'EUR'];
+    }
+
+    function isValidHttpsUrl(val) {
+      return val is string && val.size() >= 8 && val.size() <= 300 && val.matches('^https://.*$');
+    }
+
+    function isFiniteNumber(val) {
+      return val is int || val is float;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Anti-Update-Gap — no resource/diff calls)
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'country', 'preferredCurrency',
+          'plan', 'leaderboardOptIn', 'leaderboardAlias', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'country', 'preferredCurrency',
+          'plan', 'leaderboardOptIn', 'leaderboardAlias', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 64
+        && isValidCurrency(data.preferredCurrency)
+        && data.plan in ['free', 'premium']
+        && data.leaderboardOptIn is bool
+        && data.leaderboardAlias is string && data.leaderboardAlias.size() <= 32
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPortfolio(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'description', 'currency', 'portfolioType', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'description', 'currency', 'portfolioType', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.description is string && data.description.size() <= 240
+        && isValidCurrency(data.currency)
+        && data.portfolioType == 'ACTUAL_MANUAL'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOriginalSnapshot(snap) {
+      return snap is map
+        && snap.keys().hasAll(['ticker', 'type', 'tradeDate', 'quantity', 'pricePerShare', 'fees', 'withholdingTax'])
+        && snap.keys().hasOnly(['ticker', 'type', 'tradeDate', 'quantity', 'pricePerShare', 'fees', 'withholdingTax'])
+        && isValidTicker(snap.ticker)
+        && snap.type in ['BUY', 'SELL', 'DIVIDEND']
+        && isValidDateStr(snap.tradeDate)
+        && isFiniteNumber(snap.quantity) && snap.quantity > 0 && snap.quantity <= 1000000000
+        && isFiniteNumber(snap.pricePerShare) && snap.pricePerShare >= 0 && snap.pricePerShare <= 1000000000
+        && isFiniteNumber(snap.fees) && snap.fees >= 0 && snap.fees <= 100000000
+        && isFiniteNumber(snap.withholdingTax) && snap.withholdingTax >= 0 && snap.withholdingTax <= 100000000;
+    }
+
+    function isValidPortfolioTransaction(data) {
+      return data.keys().hasAll([
+          'ownerId', 'portfolioId', 'ticker', 'type', 'tradeDate', 'quantity',
+          'pricePerShare', 'fees', 'withholdingTax', 'currency', 'source',
+          'recordKind', 'notes', 'voided', 'voidReason', 'originalSnapshot', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'portfolioId', 'ticker', 'type', 'tradeDate', 'quantity',
+          'pricePerShare', 'fees', 'withholdingTax', 'currency', 'source',
+          'recordKind', 'notes', 'voided', 'voidReason', 'originalSnapshot', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.portfolioId)
+        && isValidTicker(data.ticker)
+        && data.type in ['BUY', 'SELL', 'DIVIDEND']
+        && isValidDateStr(data.tradeDate)
+        && isFiniteNumber(data.quantity) && data.quantity > 0 && data.quantity <= 1000000000
+        && isFiniteNumber(data.pricePerShare) && data.pricePerShare >= 0 && data.pricePerShare <= 1000000000
+        && isFiniteNumber(data.fees) && data.fees >= 0 && data.fees <= 100000000
+        && isFiniteNumber(data.withholdingTax) && data.withholdingTax >= 0 && data.withholdingTax <= 100000000
+        && isValidCurrency(data.currency)
+        && data.source in ['MANUAL', 'CSV_IMPORT']
+        && data.recordKind == 'ACTUAL_MANUAL'
+        && data.notes is string && data.notes.size() <= 300
+        && data.voided is bool
+        && data.voidReason is string && data.voidReason.size() <= 160
+        && isValidOriginalSnapshot(data.originalSnapshot)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWatchlist(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'tickers', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'tickers', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.tickers is list && data.tickers.size() <= 40
+        && (data.tickers.size() == 0 || isValidTicker(data.tickers[0]))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPriceAlert(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ticker', 'condition', 'threshold', 'active',
+          'browserNotify', 'lastStatus', 'lastTriggeredAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ticker', 'condition', 'threshold', 'active',
+          'browserNotify', 'lastStatus', 'lastTriggeredAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidTicker(data.ticker)
+        && data.condition in ['PRICE_ABOVE', 'PRICE_BELOW', 'CHANGE_PCT_ABOVE', 'CHANGE_PCT_BELOW']
+        && isFiniteNumber(data.threshold) && data.threshold >= -1000 && data.threshold <= 100000000
+        && data.active is bool
+        && data.browserNotify is bool
+        && data.lastStatus is string && data.lastStatus.size() <= 120
+        && data.lastTriggeredAt is string && data.lastTriggeredAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDemoAccount(data) {
+      return data.keys().hasAll([
+          'ownerId', 'cashBalance', 'startingBalance', 'currency',
+          'isSimulated', 'resetEpoch', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'cashBalance', 'startingBalance', 'currency',
+          'isSimulated', 'resetEpoch', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isFiniteNumber(data.cashBalance) && data.cashBalance >= 0 && data.cashBalance <= 100000000
+        && isFiniteNumber(data.startingBalance) && data.startingBalance == 100000
+        && data.currency == 'ZAR'
+        && data.isSimulated == true
+        && data.resetEpoch is int && data.resetEpoch >= 1 && data.resetEpoch <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDemoTrade(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ticker', 'side', 'quantity', 'executionPrice',
+          'simulatedFee', 'totalAmount', 'priceLabel', 'priceSource',
+          'epoch', 'isSimulated', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ticker', 'side', 'quantity', 'executionPrice',
+          'simulatedFee', 'totalAmount', 'priceLabel', 'priceSource',
+          'epoch', 'isSimulated', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidTicker(data.ticker)
+        && data.side in ['BUY', 'SELL']
+        && isFiniteNumber(data.quantity) && data.quantity > 0 && data.quantity <= 100000000
+        && isFiniteNumber(data.executionPrice) && data.executionPrice > 0 && data.executionPrice <= 100000000
+        && isFiniteNumber(data.simulatedFee) && data.simulatedFee >= 0 && data.simulatedFee <= 10000000
+        && isFiniteNumber(data.totalAmount) && data.totalAmount > 0 && data.totalAmount <= 100000000
+        && data.priceLabel is string && data.priceLabel.size() >= 1 && data.priceLabel.size() <= 80
+        && data.priceSource is string && data.priceSource.size() >= 1 && data.priceSource.size() <= 120
+        && data.epoch is int && data.epoch >= 1 && data.epoch <= 100000
+        && data.isSimulated == true
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDemoLeaderboardEntry(data) {
+      return data.keys().hasAll([
+          'ownerId', 'alias', 'returnPct', 'totalEquityZar', 'tradesCount', 'isSimulated', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'alias', 'returnPct', 'totalEquityZar', 'tradesCount', 'isSimulated', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.alias is string && data.alias.size() >= 2 && data.alias.size() <= 32
+        && isFiniteNumber(data.returnPct) && data.returnPct >= -100 && data.returnPct <= 10000
+        && isFiniteNumber(data.totalEquityZar) && data.totalEquityZar >= 0 && data.totalEquityZar <= 1000000000
+        && data.tradesCount is int && data.tradesCount >= 0 && data.tradesCount <= 1000000
+        && data.isSimulated == true
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAcademyProgress(data) {
+      return data.keys().hasAll([
+          'ownerId', 'completedLessonIds', 'quizScores', 'certificateIssuedAt', 'certificateId', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'completedLessonIds', 'quizScores', 'certificateIssuedAt', 'certificateId', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.completedLessonIds is list && data.completedLessonIds.size() <= 50
+        && (data.completedLessonIds.size() == 0 || (data.completedLessonIds[0] is string && data.completedLessonIds[0].size() <= 64))
+        && data.quizScores is map && data.quizScores.size() <= 50
+        && data.certificateIssuedAt is string && data.certificateIssuedAt.size() <= 40
+        && data.certificateId is string && data.certificateId.size() <= 48
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformConfig(data) {
+      return data.keys().hasAll([
+          'freePriceZar', 'premiumPriceZar', 'premiumAnnualZar',
+          'freeWatchlistLimit', 'premiumWatchlistLimit', 'demoModeEnabled',
+          'sponsoredDisclosureText', 'brokerPartnerStatus', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'freePriceZar', 'premiumPriceZar', 'premiumAnnualZar',
+          'freeWatchlistLimit', 'premiumWatchlistLimit', 'demoModeEnabled',
+          'sponsoredDisclosureText', 'brokerPartnerStatus', 'updatedBy', 'updatedAt'
+        ])
+        && isFiniteNumber(data.freePriceZar) && data.freePriceZar >= 0 && data.freePriceZar <= 100000
+        && isFiniteNumber(data.premiumPriceZar) && data.premiumPriceZar >= 0 && data.premiumPriceZar <= 100000
+        && isFiniteNumber(data.premiumAnnualZar) && data.premiumAnnualZar >= 0 && data.premiumAnnualZar <= 1000000
+        && data.freeWatchlistLimit is int && data.freeWatchlistLimit >= 1 && data.freeWatchlistLimit <= 20
+        && data.premiumWatchlistLimit is int && data.premiumWatchlistLimit >= 1 && data.premiumWatchlistLimit <= 100
+        && data.demoModeEnabled is bool
+        && data.sponsoredDisclosureText is string && data.sponsoredDisclosureText.size() >= 10 && data.sponsoredDisclosureText.size() <= 400
+        && data.brokerPartnerStatus is string && data.brokerPartnerStatus.size() >= 2 && data.brokerPartnerStatus.size() <= 160
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectoryEntry(data) {
+      return data.keys().hasAll([
+          'ticker', 'name', 'sector', 'industry', 'instrumentType', 'exchange',
+          'market', 'exposureRegion', 'currency', 'website', 'description', 'active', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ticker', 'name', 'sector', 'industry', 'instrumentType', 'exchange',
+          'market', 'exposureRegion', 'currency', 'website', 'description', 'active', 'updatedAt'
+        ])
+        && isValidTicker(data.ticker)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.sector is string && data.sector.size() >= 2 && data.sector.size() <= 80
+        && data.industry is string && data.industry.size() >= 2 && data.industry.size() <= 80
+        && data.instrumentType in ['EQUITY', 'ETF', 'ETN']
+        && data.exchange is string && data.exchange.size() >= 2 && data.exchange.size() <= 16
+        && data.market in ['ZA', 'INTL']
+        && data.exposureRegion in ['South Africa', 'International']
+        && isValidCurrency(data.currency)
+        && isValidHttpsUrl(data.website)
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 600
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAcademyCustomLesson(data) {
+      return data.keys().hasAll(['title', 'level', 'summary', 'body', 'readMinutes', 'published', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'level', 'summary', 'body', 'readMinutes', 'published', 'updatedAt'])
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.level in ['Beginner', 'Intermediate', 'Advanced']
+        && data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 320
+        && data.body is string && data.body.size() >= 20 && data.body.size() <= 6000
+        && data.readMinutes is int && data.readMinutes >= 1 && data.readMinutes <= 120
+        && data.published is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNewsSource(data) {
+      return data.keys().hasAll([
+          'name', 'url', 'category', 'feedType', 'isSponsored', 'disclosureNote', 'active', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'url', 'category', 'feedType', 'isSponsored', 'disclosureNote', 'active', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && isValidHttpsUrl(data.url)
+        && data.category in ['OFFICIAL_REGULATOR', 'EXCHANGE', 'NEWS_PUBLISHER']
+        && data.feedType in ['RSS', 'DIRECTORY_LINK']
+        && data.isSponsored is bool
+        && data.disclosureNote is string && data.disclosureNote.size() <= 240
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserReport(data) {
+      return data.keys().hasAll([
+          'reporterId', 'category', 'ticker', 'message', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'reporterId', 'category', 'ticker', 'message', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.reporterId)
+        && data.category in ['COMPANY_INFO', 'MARKET_DATA', 'NEWS', 'SCAM_ALERT', 'OTHER']
+        && (data.ticker == '' || isValidTicker(data.ticker))
+        && data.message is string && data.message.size() >= 10 && data.message.size() <= 1000
+        && data.status in ['OPEN', 'REVIEWED', 'RESOLVED']
+        && data.adminNote is string && data.adminNote.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPartnerInquiry(data) {
+      return data.keys().hasAll([
+          'submitterId', 'inquiryType', 'organisation', 'fspNumber', 'contactName', 'note', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'submitterId', 'inquiryType', 'organisation', 'fspNumber', 'contactName', 'note', 'status', 'createdAt'
+        ])
+        && isValidId(data.submitterId)
+        && data.inquiryType in ['TRADING_WAITLIST', 'BROKER_PARTNER']
+        && data.organisation is string && data.organisation.size() <= 120
+        && data.fspNumber is string && data.fspNumber.size() <= 40
+        && data.contactName is string && data.contactName.size() >= 2 && data.contactName.size() <= 80
+        && data.note is string && data.note.size() <= 500
+        && data.status in ['RECEIVED', 'REVIEWED']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'actorId', 'actorEmail', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'actorId', 'actorEmail', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt'
+        ])
+        && isValidId(data.actorId)
+        && data.actorEmail is string && data.actorEmail.size() <= 160
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.targetCollection is string && data.targetCollection.size() >= 2 && data.targetCollection.size() <= 60
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules (Phase 4)
+    // -------------------------------------------------------------------------
+
+    // 1. Private User Profiles (PII isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && request.auth.token.email is string
+        && incoming().email == request.auth.token.email
+        && incoming().plan == 'free'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isVerifiedOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'country', 'preferredCurrency', 'leaderboardOptIn', 'leaderboardAlias', 'updatedAt'
+            ]))
+          || (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // 2. Admin Role Registry
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isAdmin()
+        && isValidAdminRecord(incoming())
+        && incoming().uid == userId
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // 3. Private Actual/Manual Portfolios
+    match /portfolios/{portfolioId} {
+      allow get: if isValidId(portfolioId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(portfolioId)
+        && isVerifiedUser()
+        && isValidPortfolio(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(portfolioId)
+        && isVerifiedUser()
+        && isValidPortfolio(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().portfolioType == existing().portfolioType
+        && incoming().currency == existing().currency
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'updatedAt']);
+      allow delete: if isValidId(portfolioId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+
+      // 4. Append-Only Audited Portfolio Transactions (Admins cannot silently modify!)
+      match /transactions/{transactionId} {
+        allow get: if isValidId(portfolioId)
+          && isValidId(transactionId)
+          && isSignedIn()
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/portfolios/$(portfolioId)).data.ownerId == request.auth.uid;
+        allow list: if isValidId(portfolioId)
+          && isSignedIn()
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/portfolios/$(portfolioId)).data.ownerId == request.auth.uid;
+        allow create: if isValidId(portfolioId)
+          && isValidId(transactionId)
+          && isVerifiedUser()
+          && isValidPortfolioTransaction(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().portfolioId == portfolioId
+          && incoming().voided == false
+          && incoming().voidReason == ''
+          && incoming().originalSnapshot.ticker == incoming().ticker
+          && incoming().originalSnapshot.type == incoming().type
+          && incoming().originalSnapshot.tradeDate == incoming().tradeDate
+          && incoming().originalSnapshot.quantity == incoming().quantity
+          && incoming().originalSnapshot.pricePerShare == incoming().pricePerShare
+          && incoming().originalSnapshot.fees == incoming().fees
+          && incoming().originalSnapshot.withholdingTax == incoming().withholdingTax
+          && incoming().createdAt == request.time
+          && get(/databases/$(database)/documents/portfolios/$(portfolioId)).data.ownerId == request.auth.uid;
+        allow update: if isValidId(portfolioId)
+          && isValidId(transactionId)
+          && isVerifiedUser()
+          && isValidPortfolioTransaction(incoming())
+          && existing().ownerId == request.auth.uid
+          && existing().portfolioId == portfolioId
+          && existing().voided == false
+          && incoming().voided == true
+          && incoming().voidReason.size() >= 2
+          && incoming().diff(existing()).affectedKeys().hasOnly(['voided', 'voidReason'])
+          && get(/databases/$(database)/documents/portfolios/$(portfolioId)).data.ownerId == request.auth.uid;
+        allow delete: if false;
+      }
+    }
+
+    // 5. Private Watchlists
+    match /watchlists/{watchlistId} {
+      allow get: if isValidId(watchlistId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(watchlistId)
+        && isVerifiedUser()
+        && isValidWatchlist(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(watchlistId)
+        && isVerifiedUser()
+        && isValidWatchlist(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'tickers', 'updatedAt']);
+      allow delete: if isValidId(watchlistId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    // 6. Private Price & Percentage Alerts
+    match /alerts/{alertId} {
+      allow get: if isValidId(alertId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(alertId)
+        && isVerifiedUser()
+        && isValidPriceAlert(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(alertId)
+        && isVerifiedUser()
+        && isValidPriceAlert(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().ticker == existing().ticker
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'active', 'browserNotify', 'threshold', 'condition', 'lastStatus', 'lastTriggeredAt', 'updatedAt'
+        ]);
+      allow delete: if isValidId(alertId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    // 7. Private Demo Trading Accounts (SIMULATED)
+    match /demoAccounts/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidDemoAccount(incoming())
+        && incoming().ownerId == userId
+        && incoming().cashBalance == 100000
+        && incoming().resetEpoch == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidDemoAccount(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().startingBalance == existing().startingBalance
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['cashBalance', 'updatedAt'])
+          || (incoming().diff(existing()).affectedKeys().hasOnly(['cashBalance', 'resetEpoch', 'updatedAt'])
+            && incoming().cashBalance == 100000
+            && incoming().resetEpoch == existing().resetEpoch + 1)
+        );
+      allow delete: if false;
+
+      // 8. Immutable Simulated Trades
+      match /trades/{tradeId} {
+        allow get: if isValidId(userId) && isValidId(tradeId) && isOwner(userId) && existing().ownerId == userId;
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+        allow create: if isValidId(userId)
+          && isValidId(tradeId)
+          && isVerifiedOwner(userId)
+          && isValidDemoTrade(incoming())
+          && incoming().ownerId == userId
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/demoAccounts/$(userId))
+          && existsAfter(/databases/$(database)/documents/demoAccounts/$(userId));
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // 9. Opt-In Educational Demo Leaderboard (No PII)
+    match /demoLeaderboard/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && existing().isSimulated == true;
+      allow list: if isSignedIn() && existing().isSimulated == true;
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidDemoLeaderboardEntry(incoming())
+        && incoming().ownerId == userId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidDemoLeaderboardEntry(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'alias', 'returnPct', 'totalEquityZar', 'tradesCount', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && (isVerifiedOwner(userId) || isAdmin());
+    }
+
+    // 10. Private Stock Academy Progress
+    match /academyProgress/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidAcademyProgress(incoming())
+        && incoming().ownerId == userId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidAcademyProgress(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'completedLessonIds', 'quizScores', 'certificateIssuedAt', 'certificateId', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 11. Publicly Readable Platform Configuration (Pricing, Limits, Disclosures)
+    match /platformConfig/{configId} {
+      allow get: if configId == 'settings';
+      allow list: if false;
+      allow create: if configId == 'settings'
+        && isAdmin()
+        && isValidPlatformConfig(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if configId == 'settings'
+        && isAdmin()
+        && isValidPlatformConfig(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'freePriceZar', 'premiumPriceZar', 'premiumAnnualZar',
+          'freeWatchlistLimit', 'premiumWatchlistLimit', 'demoModeEnabled',
+          'sponsoredDisclosureText', 'brokerPartnerStatus', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 12. Supplementary Company/ETF Reference Metadata (No Price Fields Allowed)
+    match /directoryEntries/{entryId} {
+      allow get: if isValidId(entryId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isValidId(entryId)
+        && isAdmin()
+        && isValidDirectoryEntry(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(entryId)
+        && isAdmin()
+        && isValidDirectoryEntry(incoming())
+        && incoming().ticker == existing().ticker
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'sector', 'industry', 'instrumentType', 'exchange',
+          'market', 'exposureRegion', 'currency', 'website', 'description', 'active', 'updatedAt'
+        ]);
+      allow delete: if isValidId(entryId) && isAdmin();
+    }
+
+    // 13. Supplementary Stock Academy Lessons
+    match /academyCustomLessons/{lessonId} {
+      allow get: if isValidId(lessonId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+      allow create: if isValidId(lessonId)
+        && isAdmin()
+        && isValidAcademyCustomLesson(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(lessonId)
+        && isAdmin()
+        && isValidAcademyCustomLesson(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'level', 'summary', 'body', 'readMinutes', 'published', 'updatedAt'
+        ]);
+      allow delete: if isValidId(lessonId) && isAdmin();
+    }
+
+    // 14. News & Official Source Directory Metadata
+    match /newsSources/{sourceId} {
+      allow get: if isValidId(sourceId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isValidId(sourceId)
+        && isAdmin()
+        && isValidNewsSource(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(sourceId)
+        && isAdmin()
+        && isValidNewsSource(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'url', 'category', 'feedType', 'isSponsored', 'disclosureNote', 'active', 'updatedAt'
+        ]);
+      allow delete: if isValidId(sourceId) && isAdmin();
+    }
+
+    // 15. User-Submitted Information Reports
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (isAdmin() || (isSignedIn() && existing().reporterId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().reporterId == request.auth.uid);
+      allow create: if isValidId(reportId)
+        && isVerifiedUser()
+        && isValidUserReport(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'OPEN'
+        && incoming().adminNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reportId)
+        && isAdmin()
+        && isValidUserReport(incoming())
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 16. Trading Centre Waitlist & Broker Partnership Inquiries
+    match /partnerInquiries/{inquiryId} {
+      allow get: if isValidId(inquiryId) && (isAdmin() || (isSignedIn() && existing().submitterId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().submitterId == request.auth.uid);
+      allow create: if isValidId(inquiryId)
+        && isVerifiedUser()
+        && isValidPartnerInquiry(incoming())
+        && incoming().submitterId == request.auth.uid
+        && incoming().status == 'RECEIVED'
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(inquiryId)
+        && isAdmin()
+        && isValidPartnerInquiry(incoming())
+        && existing().status == 'RECEIVED'
+        && incoming().status == 'REVIEWED'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+    }
+
+    // 17. Append-Only Immutable Admin Audit Logs
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && isValidAuditLog(incoming())
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

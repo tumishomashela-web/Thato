@@ -1,0 +1,306 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile containing preferences and PII restricted to the owner and verified admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "country": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "preferredCurrency": { "type": "string", "enum": ["ZAR", "USD", "GBP", "EUR"] },
+        "plan": { "type": "string", "enum": ["free", "premium"] },
+        "leaderboardOptIn": { "type": "boolean" },
+        "leaderboardAlias": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "country", "preferredCurrency", "plan", "leaderboardOptIn", "leaderboardAlias", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Explicit administrator privilege record keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "Portfolio": {
+      "title": "Portfolio",
+      "description": "Private user-owned container for manually tracked actual holdings and transactions.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "currency": { "type": "string", "enum": ["ZAR", "USD", "GBP", "EUR"] },
+        "portfolioType": { "type": "string", "enum": ["ACTUAL_MANUAL"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "description", "currency", "portfolioType", "createdAt", "updatedAt"]
+    },
+    "PortfolioTransaction": {
+      "title": "PortfolioTransaction",
+      "description": "Append-only audited manual transaction record preserving originalSnapshot values. Cannot be overwritten; owners may only void.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "portfolioId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticker": { "type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[A-Z0-9.\\-]+$" },
+        "type": { "type": "string", "enum": ["BUY", "SELL", "DIVIDEND"] },
+        "tradeDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "quantity": { "type": "number" },
+        "pricePerShare": { "type": "number" },
+        "fees": { "type": "number" },
+        "withholdingTax": { "type": "number" },
+        "currency": { "type": "string", "enum": ["ZAR", "USD", "GBP", "EUR"] },
+        "source": { "type": "string", "enum": ["MANUAL", "CSV_IMPORT"] },
+        "recordKind": { "type": "string", "enum": ["ACTUAL_MANUAL"] },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "voided": { "type": "boolean" },
+        "voidReason": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "originalSnapshot": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "portfolioId", "ticker", "type", "tradeDate", "quantity", "pricePerShare", "fees", "withholdingTax", "currency", "source", "recordKind", "notes", "voided", "voidReason", "originalSnapshot", "createdAt"]
+    },
+    "Watchlist": {
+      "title": "Watchlist",
+      "description": "Private list of tracked JSE or ETF ticker symbols belonging to a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "tickers": { "type": "array", "description": "Up to 40 uppercase ticker strings." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "tickers", "createdAt", "updatedAt"]
+    },
+    "PriceAlert": {
+      "title": "PriceAlert",
+      "description": "Private price or percentage movement alert evaluated solely against verified market data.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticker": { "type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[A-Z0-9.\\-]+$" },
+        "condition": { "type": "string", "enum": ["PRICE_ABOVE", "PRICE_BELOW", "CHANGE_PCT_ABOVE", "CHANGE_PCT_BELOW"] },
+        "threshold": { "type": "number" },
+        "active": { "type": "boolean" },
+        "browserNotify": { "type": "boolean" },
+        "lastStatus": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "lastTriggeredAt": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ticker", "condition", "threshold", "active", "browserNotify", "lastStatus", "lastTriggeredAt", "createdAt", "updatedAt"]
+    },
+    "DemoAccount": {
+      "title": "DemoAccount",
+      "description": "Virtual simulated trading cash account strictly separated from real portfolios.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cashBalance": { "type": "number" },
+        "startingBalance": { "type": "number" },
+        "currency": { "type": "string", "enum": ["ZAR"] },
+        "isSimulated": { "type": "boolean" },
+        "resetEpoch": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "cashBalance", "startingBalance", "currency", "isSimulated", "resetEpoch", "createdAt", "updatedAt"]
+    },
+    "DemoTrade": {
+      "title": "DemoTrade",
+      "description": "Immutable simulated trade execution within a user's demo account.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ticker": { "type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[A-Z0-9.\\-]+$" },
+        "side": { "type": "string", "enum": ["BUY", "SELL"] },
+        "quantity": { "type": "number" },
+        "executionPrice": { "type": "number" },
+        "simulatedFee": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "priceLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "priceSource": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "epoch": { "type": "integer" },
+        "isSimulated": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ticker", "side", "quantity", "executionPrice", "simulatedFee", "totalAmount", "priceLabel", "priceSource", "epoch", "isSimulated", "createdAt"]
+    },
+    "DemoLeaderboardEntry": {
+      "title": "DemoLeaderboardEntry",
+      "description": "Opt-in educational competition entry containing only a public alias and simulated return metrics (no PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "alias": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "returnPct": { "type": "number" },
+        "totalEquityZar": { "type": "number" },
+        "tradesCount": { "type": "integer" },
+        "isSimulated": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "alias", "returnPct", "totalEquityZar", "tradesCount", "isSimulated", "updatedAt"]
+    },
+    "AcademyProgress": {
+      "title": "AcademyProgress",
+      "description": "Private user progress, quiz scores, and educational certificate record for Stock Academy.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "completedLessonIds": { "type": "array", "description": "Up to 50 completed lesson IDs." },
+        "quizScores": { "type": "object" },
+        "certificateIssuedAt": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "certificateId": { "type": "string", "minLength": 0, "maxLength": 48 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "completedLessonIds", "quizScores", "certificateIssuedAt", "certificateId", "updatedAt"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Publicly readable, admin-managed pricing, limits, and disclosure configuration.",
+      "type": "object",
+      "properties": {
+        "freePriceZar": { "type": "number" },
+        "premiumPriceZar": { "type": "number" },
+        "premiumAnnualZar": { "type": "number" },
+        "freeWatchlistLimit": { "type": "integer" },
+        "premiumWatchlistLimit": { "type": "integer" },
+        "demoModeEnabled": { "type": "boolean" },
+        "sponsoredDisclosureText": { "type": "string", "minLength": 10, "maxLength": 400 },
+        "brokerPartnerStatus": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["freePriceZar", "premiumPriceZar", "premiumAnnualZar", "freeWatchlistLimit", "premiumWatchlistLimit", "demoModeEnabled", "sponsoredDisclosureText", "brokerPartnerStatus", "updatedBy", "updatedAt"]
+    },
+    "DirectoryEntry": {
+      "title": "DirectoryEntry",
+      "description": "Admin-managed supplementary company or ETF reference metadata (never share prices).",
+      "type": "object",
+      "properties": {
+        "ticker": { "type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[A-Z0-9.\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "sector": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "industry": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "instrumentType": { "type": "string", "enum": ["EQUITY", "ETF", "ETN"] },
+        "exchange": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "market": { "type": "string", "enum": ["ZA", "INTL"] },
+        "exposureRegion": { "type": "string", "enum": ["South Africa", "International"] },
+        "currency": { "type": "string", "enum": ["ZAR", "USD", "GBP", "EUR"] },
+        "website": { "type": "string", "minLength": 8, "maxLength": 300, "pattern": "^https://.*$" },
+        "description": { "type": "string", "minLength": 10, "maxLength": 600 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticker", "name", "sector", "industry", "instrumentType", "exchange", "market", "exposureRegion", "currency", "website", "description", "active", "updatedAt"]
+    },
+    "AcademyCustomLesson": {
+      "title": "AcademyCustomLesson",
+      "description": "Admin-managed supplementary educational lesson in Stock Academy.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "level": { "type": "string", "enum": ["Beginner", "Intermediate", "Advanced"] },
+        "summary": { "type": "string", "minLength": 10, "maxLength": 320 },
+        "body": { "type": "string", "minLength": 20, "maxLength": 6000 },
+        "readMinutes": { "type": "integer" },
+        "published": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "level", "summary", "body", "readMinutes", "published", "updatedAt"]
+    },
+    "NewsSource": {
+      "title": "NewsSource",
+      "description": "Admin-managed metadata record for official news/regulator sources and commercial disclosure flags.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "url": { "type": "string", "minLength": 8, "maxLength": 300, "pattern": "^https://.*$" },
+        "category": { "type": "string", "enum": ["OFFICIAL_REGULATOR", "EXCHANGE", "NEWS_PUBLISHER"] },
+        "feedType": { "type": "string", "enum": ["RSS", "DIRECTORY_LINK"] },
+        "isSponsored": { "type": "boolean" },
+        "disclosureNote": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "url", "category", "feedType", "isSponsored", "disclosureNote", "active", "updatedAt"]
+    },
+    "UserReport": {
+      "title": "UserReport",
+      "description": "User-submitted inaccuracy, data discrepancy, or scam warning report for admin review.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["COMPANY_INFO", "MARKET_DATA", "NEWS", "SCAM_ALERT", "OTHER"] },
+        "ticker": { "type": "string", "minLength": 0, "maxLength": 16 },
+        "message": { "type": "string", "minLength": 10, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["OPEN", "REVIEWED", "RESOLVED"] },
+        "adminNote": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "category", "ticker", "message", "status", "adminNote", "createdAt", "updatedAt"]
+    },
+    "PartnerInquiry": {
+      "title": "PartnerInquiry",
+      "description": "Trading Centre waitlist or authorised brokerage partnership expression of interest.",
+      "type": "object",
+      "properties": {
+        "submitterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inquiryType": { "type": "string", "enum": ["TRADING_WAITLIST", "BROKER_PARTNER"] },
+        "organisation": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "fspNumber": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "contactName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "note": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["RECEIVED", "REVIEWED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["submitterId", "inquiryType", "organisation", "fspNumber", "contactName", "note", "status", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only log of administrative actions.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetCollection": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorEmail", "action", "targetCollection", "targetId", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Private user account profiles." },
+    "/admins/{userId}": { "schema": { "$ref": "#/entities/AdminRecord" }, "description": "Verified administrator role assignments." },
+    "/portfolios/{portfolioId}": { "schema": { "$ref": "#/entities/Portfolio" }, "description": "Private user actual/manual portfolios." },
+    "/portfolios/{portfolioId}/transactions/{transactionId}": { "schema": { "$ref": "#/entities/PortfolioTransaction" }, "description": "Immutable audited portfolio transactions." },
+    "/watchlists/{watchlistId}": { "schema": { "$ref": "#/entities/Watchlist" }, "description": "Private user watchlists." },
+    "/alerts/{alertId}": { "schema": { "$ref": "#/entities/PriceAlert" }, "description": "Private user price and percentage alerts." },
+    "/demoAccounts/{userId}": { "schema": { "$ref": "#/entities/DemoAccount" }, "description": "Private simulated trading accounts." },
+    "/demoAccounts/{userId}/trades/{tradeId}": { "schema": { "$ref": "#/entities/DemoTrade" }, "description": "Immutable simulated trade history." },
+    "/demoLeaderboard/{userId}": { "schema": { "$ref": "#/entities/DemoLeaderboardEntry" }, "description": "Opt-in public alias leaderboard for simulated trading." },
+    "/academyProgress/{userId}": { "schema": { "$ref": "#/entities/AcademyProgress" }, "description": "Private Stock Academy completion and quiz progress." },
+    "/platformConfig/{configId}": { "schema": { "$ref": "#/entities/PlatformConfig" }, "description": "Publicly readable platform settings document (settings)." },
+    "/directoryEntries/{entryId}": { "schema": { "$ref": "#/entities/DirectoryEntry" }, "description": "Admin-managed supplementary company and ETF reference metadata." },
+    "/academyCustomLessons/{lessonId}": { "schema": { "$ref": "#/entities/AcademyCustomLesson" }, "description": "Admin-managed supplementary academy lessons." },
+    "/newsSources/{sourceId}": { "schema": { "$ref": "#/entities/NewsSource" }, "description": "Admin-managed official news and source directory metadata." },
+    "/reports/{reportId}": { "schema": { "$ref": "#/entities/UserReport" }, "description": "User-submitted data discrepancy and compliance reports." },
+    "/partnerInquiries/{inquiryId}": { "schema": { "$ref": "#/entities/PartnerInquiry" }, "description": "Trading Centre waitlist and broker partnership inquiries." },
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Append-only immutable administrative audit log." }
+  }
+}
